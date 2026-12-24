@@ -34,11 +34,36 @@ another GPU backend after a refusal.
 
 | Cargo feature | API |
 | --- | --- |
-| Default: none | Shared memory budgets and implementation status |
+| Default: `std` | Shared memory budgets and implementation status |
+| `alloc` | The `Arc`-based `MemoryBudget` and `Reservation` |
+| None | `core`-only accounting: a `BudgetCounter` that can be a `static` |
 | `linux-drm` | Linux AMDGPU discovery, queries, budgeted GEM allocation and checked host access |
 | `native-probe` | Explicit fixed-shader submission/completion proof; includes `linux-drm` |
 | `native-compute` | Trusted-program library and reusable serial queue; includes `native-probe` |
-| `capi` | C ABI over the experimental queue; includes `native-compute` |
+
+The C ABI is the separate `exec-hag-capi` crate in this workspace, which still
+builds `libexec_hag.so` and `libexec_hag.a`. It is not a feature of the library:
+Cargo cannot make `crate-type` conditional, so a `cdylib` declared here was
+built by every consumer, and a `cdylib` needs a panic handler and an allocator
+that a freestanding target does not have.
+
+### Freestanding use
+
+With default features off, `budget` needs `core` alone -- no allocator, no
+host. The accounting can be a `static`, which is what a kernel needs before it
+has a runtime:
+
+```rust
+use exec_hag::budget::BudgetCounter;
+
+static DEVICE_BUDGET: BudgetCounter = BudgetCounter::new(64 * 1024 * 1024);
+
+fn lend(bytes: u64) -> Result<(), exec_hag::budget::BudgetError> {
+    DEVICE_BUDGET.charge(bytes)
+}
+```
+
+CI builds this configuration for `x86_64-unknown-none` on every change.
 
 The queue owns three guarded data slots, immutable shader storage and a reusable
 command buffer. Its admission limits are 32 programs, 32 KiB of shader storage
@@ -82,7 +107,7 @@ and the [compute contract](docs/native-compute.md) before enabling execution.
 On Linux, build the shared and static libraries with:
 
 ```sh
-cargo build --locked --release --features capi
+cargo build --locked --release -p exec-hag-capi
 ```
 
 Include [include/exec_hag.h](include/exec_hag.h) and link `libexec_hag.so` or
