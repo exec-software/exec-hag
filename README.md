@@ -5,162 +5,143 @@ SPDX-License-Identifier: MIT
 
 # HAG
 
-HAG (`exec-hag`) is a Rust library for budgeted native hardware resources and
-experimental GPU execution. It provides allocation ownership, checked memory
-accounting and bounded command submission. Model loading, numerical operators
-and inference policy belong to applications above HAG.
+HAG is a Rust library for enforcing memory limits across allocations. A kernel
+can track bytes before it has a heap. A desktop application can share a budget
+across threads and automatically return capacity when an allocation is released.
 
-The current transport uses Linux DRM render nodes and AMDGPU directly. It requires
-no Vulkan, SPIR-V, Mesa, ROCm or libdrm userspace runtime. The portable accounting
-API has no dependencies when default features are used.
+On Linux, HAG can also discover AMD GPUs, allocate device buffers, and check
+host access to those buffers. The portable accounting API has no external
+dependencies and runs without a GPU.
 
-## Status
+[API source](src/lib.rs) · [Development guide](docs/development.md) ·
+[Native compute contract](docs/native-compute.md)
 
-Native Linux discovery and memory management are implemented. An opt-in fixed
-shader probe and a reusable synchronous compute queue have historical hardware
-qualification on AMD device `0x1586`, physical GC `11.5.1`. Selected downstream
-inference fixtures also passed, including bounded Qwen3-0.6B Q8_0 execution.
-Those results cover the recorded programs, checkpoints and requests; they do
-not establish general GPU, model, concurrency or performance support. See the
-[qualification summary](docs/native-compute.md#historical-qualification).
+## Reserve memory in Rust
 
-`implementation_status()` reports compiled functionality, without probing the
-machine. Its `native_compute` field remains false, and
-`require_native_compute()` returns a typed error. Experimental queue access is
-separate from general backend readiness. HAG never silently selects CPU or
-another GPU backend after a refusal.
-
-## Features
-
-| Cargo feature | API |
-| --- | --- |
-| Default: `std` | Shared memory budgets and implementation status |
-| `alloc` | The `Arc`-based `MemoryBudget` and `Reservation` |
-| None | `core`-only accounting: a `BudgetCounter` that can be a `static` |
-| `linux-drm` | Linux AMDGPU discovery, queries, budgeted GEM allocation and checked host access |
-| `native-probe` | Explicit fixed-shader submission/completion proof; includes `linux-drm` |
-| `native-compute` | Trusted-program library and reusable serial queue; includes `native-probe` |
-
-The C ABI is the separate `exec-hag-capi` crate in this workspace, which still
-builds `libexec_hag.so` and `libexec_hag.a`. It is not a feature of the library:
-Cargo cannot make `crate-type` conditional, so a `cdylib` declared here was
-built by every consumer, and a `cdylib` needs a panic handler and an allocator
-that a freestanding target does not have.
-
-### Freestanding use
-
-With default features off, `budget` needs `core` alone -- no allocator, no
-host. The accounting can be a `static`, which is what a kernel needs before it
-has a runtime:
-
-```rust
-use exec_hag::budget::BudgetCounter;
-
-static DEVICE_BUDGET: BudgetCounter = BudgetCounter::new(64 * 1024 * 1024);
-
-fn lend(bytes: u64) -> Result<(), exec_hag::budget::BudgetError> {
-    DEVICE_BUDGET.charge(bytes)
-}
-```
-
-CI builds this configuration for `x86_64-unknown-none` on every change.
-
-The queue owns three guarded data slots, immutable shader storage and a reusable
-command buffer. Its admission limits are 32 programs, 32 KiB of shader storage
-and **4 GiB minus 4 KiB per logical data slot**. These are checked API bounds,
-not guarantees of memory availability or hardware qualification at every size.
-
-## Rust use
-
-Use Rust 1.85 or newer. From a sibling application, a local dependency can be
-declared as:
+Use Rust 1.85 or newer. With this repository checked out beside your application,
+add the following dependency to the application’s `Cargo.toml`.
 
 ```toml
 [dependencies]
 exec-hag = { path = "../exec-hag" }
 ```
 
-Portable accounting requires no GPU:
+This example shares a 1 KiB limit between two callers. A rejected reservation
+leaves the balance unchanged. Dropping the first reservation frees the capacity
+for the second caller.
 
 ```rust
 use exec_hag::budget::MemoryBudget;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let budget = MemoryBudget::new(1024);
-    let reservation = budget.reserve(256)?;
-    assert_eq!(budget.current_bytes(), 256);
-    drop(reservation);
+    let worker = budget.clone();
+    let first = budget.reserve(768)?;
+
+    assert!(worker.reserve(512).is_err());
+    assert_eq!(budget.current_bytes(), 768);
+
+    drop(first);
+    let second = worker.reserve(512)?;
+    assert_eq!(budget.current_bytes(), 512);
+    drop(second);
     assert_eq!(budget.current_bytes(), 0);
     Ok(())
 }
 ```
 
-A reservation accounts for bytes; it does not allocate physical memory.
-`MemoryBudget::new(0)` has zero capacity. Use `MemoryBudget::unlimited()` only
-when unlimited accounting is intended. Enable `linux-drm` for Linux device APIs;
-`AmdGpuDevice::discover_report()` reports discovery and rejection diagnostics
-without allocating GPU buffers. See [development setup](docs/development.md)
-and the [compute contract](docs/native-compute.md) before enabling execution.
+A reservation tracks a charge. Your code allocates the storage and holds the
+reservation until that storage can safely be released. `MemoryBudget::new(0)`
+has zero capacity. Use `MemoryBudget::unlimited()` for checked accounting
+without a fixed ceiling.
 
-## C ABI
+## Choose a build
 
-On Linux, build the shared and static libraries with:
+| Cargo configuration | Available API |
+| --- | --- |
+| Default (`std`) | Shared `MemoryBudget`, owned reservations, and standard error integration |
+| Defaults off | `core`-only `BudgetCounter` and borrowed reservations |
+| Defaults off, `alloc` enabled | Shared budgets and owned reservations on `no_std` systems with a heap |
+| `linux-drm` | Linux AMDGPU discovery, device queries, GEM allocation, and checked host access |
+| `native-probe` | The Linux transport plus an opt-in fixed shader probe |
+| `native-compute` | The probe plus an experimental serial queue for trusted shader programs |
+
+For a freestanding target with 64-bit atomics, set `default-features = false`
+on the dependency. A static counter can operate before the allocator starts.
+
+```rust
+use exec_hag::budget::{BudgetCounter, BudgetError};
+
+static DEVICE: BudgetCounter = BudgetCounter::new(64 * 1024 * 1024);
+
+fn with_budget(bytes: u64, work: impl FnOnce()) -> Result<(), BudgetError> {
+    let _reservation = DEVICE.reserve(bytes)?;
+    work();
+    Ok(())
+}
+```
+
+Here, `work` must finish using the storage before it returns. For asynchronous
+device work, keep the charge until completion is confirmed.
+
+## Linux device access
+
+The transport opens DRM render nodes through the kernel’s AMDGPU interface.
+It requires no Vulkan, Mesa, ROCm, or libdrm userspace runtime.
+`AmdGpuDevice::discover_report()` returns discovery and rejection diagnostics
+without allocating GPU buffers. HAG charges page-rounded allocations before
+requesting storage from the kernel.
+
+**GPU execution is experimental.** The [recorded hardware tests](docs/native-compute.md#historical-qualification)
+cover specific programs on AMD device `0x1586`, GC `11.5.1`.
+`implementation_status()` reports compiled functionality without probing the
+machine. Its `native_compute` flag remains false, and `require_native_compute()`
+returns an error. Applications must explicitly select the experimental queue.
+
+A queue accepts up to 32 programs in 32 KiB of shader storage and three guarded
+data slots of up to 4 GiB minus 4 KiB each. Actual allocations also depend on
+the budget and available memory. Only submit audited GFX1151 shader code.
+Uncertain completion or cleanup prevents reuse and retains the charges.
+A timeout or process exit does not guarantee cancellation of GPU work.
+
+### C interface
+
+Build the separate C ABI crate on Linux.
 
 ```sh
 cargo build --locked --release -p exec-hag-capi
 ```
 
-Include [include/exec_hag.h](include/exec_hag.h) and link `libexec_hag.so` or
-`libexec_hag.a` from Cargo's release output. The API exposes an opaque queue,
-checked byte copies, synchronous dispatch and explicit close. The caller must
-supply audited native shader code and serialize access to each handle. C
-`budget_bytes = 0` means unlimited, unlike Rust's `MemoryBudget::new(0)`.
-The [C ownership and error contract](docs/native-compute.md#c-interface) applies
-in addition to the trusted shader requirements.
+Include [`exec_hag.h`](include/exec_hag.h) and link `libexec_hag.so` or
+`libexec_hag.a` from Cargo’s release directory. Serialize calls on each opaque
+queue handle, including queries and close. In C, `budget_bytes = 0` selects
+an unlimited budget. See the [ownership and error rules](docs/native-compute.md#c-interface)
+before opening a queue.
 
-## Development and safety
+## Build and test
 
-Ordinary tests are hardware-free and model-free:
+Run the hardware-free suites from the repository root.
 
 ```sh
+cargo test --locked --no-default-features
 cargo test --locked --all-features
+cargo test --locked -p exec-hag-capi
 ```
 
-Read [development setup](docs/development.md) for the full check matrix and
-[native probe instructions](docs/native-probe.md) for separately supervised
-hardware work. GPU execution is never part of ordinary tests or discovery.
-
-Allocations reserve their page-rounded charge before kernel allocation. Handles
-and mappings remain owned; host accesses are bounds checked. An uncertain
-submission or cleanup retains ownership and budget charges rather than allowing
-unsafe reuse. A timeout or process exit does not guarantee cancellation of GPU
-work. Experimental shader APIs accept trusted, audited code only.
-
-The [backend roadmap](docs/native-backend.md) describes remaining qualification
-gates. [Exact inference](docs/exact-inference.md) defines the downstream numerical
-and measurement contract. The archived C implementation in `legacy/` is retained
-for reference and is not built by Cargo.
+The [development guide](docs/development.md) covers freestanding builds and
+Linux header checks. Hardware tests have a separate [probe procedure](docs/native-probe.md).
+See the [backend roadmap](docs/native-backend.md) and
+[downstream inference requirements](docs/exact-inference.md) for coverage.
+Cargo excludes the archived implementation in [`legacy/`](legacy).
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [CONTRIBUTORS.md](CONTRIBUTORS.md) and
-[SECURITY.md](SECURITY.md). Cargo's `0.1.0` tracks API compatibility; `VERSION`
-tracks the repository's rolling revision independently.
+[Contributing](CONTRIBUTING.md) · [Contributors](CONTRIBUTORS.md) ·
+[Security](SECURITY.md) · [Publication checklist](docs/publication.md)
 
-Use the [publication checklist](docs/publication.md) before sharing a source
-snapshot, research evidence, or binary package.
+The [repository version](VERSION) and Cargo API version advance independently.
+HAG is available under the [MIT License](LICENSE) with
+[third-party notices and exceptions](thirdparty.md).
 
-HAG is licensed under [MIT](LICENSE). Third-party notices and exceptions are
-documented in [thirdparty.md](thirdparty.md).
-
-## Support
-
-HAG is built by Execute Software and its community. See
-[CONTRIBUTORS.md](CONTRIBUTORS.md) for the core team and contributor credits.
-
-Contributions, reproducible bug reports, and documentation improvements are
-welcome. To support development financially, visit
-[Ko-fi](https://ko-fi.com/execsoftware).
-
-For enterprise licensing and support, contact
-[admin@executesoftware.com](mailto:admin@executesoftware.com).
+[Support development on Ko-fi](https://ko-fi.com/execsoftware) ·
+[Enterprise licensing and support](mailto:admin@executesoftware.com)
