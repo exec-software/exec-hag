@@ -14,7 +14,8 @@ host access to those buffers. The portable accounting API has no external
 dependencies and runs without a GPU.
 
 [API source](src/lib.rs) · [Development guide](docs/development.md) ·
-[Native compute contract](docs/native-compute.md)
+[Native compute contract](docs/native-compute.md) ·
+[Support Execute Software on Ko-fi](https://ko-fi.com/execsoftware)
 
 ## Reserve memory in Rust
 
@@ -143,5 +144,4 @@ The [repository version](VERSION) and Cargo API version advance independently.
 HAG is available under the [MIT License](LICENSE) with
 [third-party notices and exceptions](thirdparty.md).
 
-[Support development on Ko-fi](https://ko-fi.com/execsoftware) ·
 [Enterprise licensing and support](mailto:admin@executesoftware.com)
