@@ -78,3 +78,6 @@ __pycache__/
 # Archives
 *.tar.gz
 *.zip
+
+# Local Djinn packages and build outputs
+/.execute/djinn-void/

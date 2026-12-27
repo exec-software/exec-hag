@@ -145,3 +145,7 @@ HAG is available under the [MIT License](LICENSE) with
 [third-party notices and exceptions](thirdparty.md).
 
 [Enterprise licensing and support](mailto:admin@executesoftware.com)
+
+## Source package
+
+[Package HAG with Djinn](docs/djinn.md).

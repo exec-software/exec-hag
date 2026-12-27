@@ -1,0 +1,23 @@
+nildata 1
+object
+  schema is "djinn.project.v1"
+  name is "hag"
+  copyright is "Copyright (C) 2008 - 2026 Execute Software.  All rights reserved."
+  license is "MIT"
+  version is "v4"
+  build is an object
+    driver is "project"
+    versionFile is "VERSION"
+    licenseFile is "LICENSE"
+    packageFiles is an array
+      item is "Cargo.toml"
+      item is "Cargo.lock"
+      item is "capi"
+      item is "src"
+      item is "include"
+      item is "examples"
+      item is "thirdparty.md"
+    end array
+    cargoWorkspace is true
+  end object
+end object
