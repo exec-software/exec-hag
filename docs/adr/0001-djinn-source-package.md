@@ -1,3 +1,6 @@
+<!-- Copyright (C) 2008 - 2026 Execute Software.  All rights reserved.
+SPDX-License-Identifier: MIT -->
+
 # ADR 0001 — Package HAG sources with Djinn
 
 Status — Proposed
@@ -13,6 +16,12 @@ do not belong in a distributable archive.
 Use the Execute project driver and an explicit selection in `djinn.hag.nildata`.
 Keep the existing project structure and native tooling. Verify the external kit
 revision before invoking it.
+
+The launcher and guide refer to the public Execute starter. Record its
+repository name alongside the other verified public dependencies in
+the [publication checker](../../scripts/check_public_tree.py). Keep the
+HAG copyright notice in the manifest as data so the NILData header
+remains the first line.
 
 ## Tradeoffs
 

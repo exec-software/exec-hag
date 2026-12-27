@@ -2,6 +2,8 @@ nildata 1
 object
   schema is "djinn.project.v1"
   name is "hag"
+  copyright is "Copyright (C) 2008 - 2026 Execute Software.  All rights reserved."
+  license is "MIT"
   version is "v4"
   build is an object
     driver is "project"

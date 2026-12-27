@@ -1,5 +1,7 @@
 #!/bin/sh
-# Copyright (C) 2026 Execute Software
+# Copyright (C) 2008 - 2026 Execute Software.  All rights reserved.
+# SPDX-License-Identifier: MIT
+
 # Keep the reviewed starter outside project inputs and application packages.
 set -eu
 rev=9b098a2906b07c1103a6d83a22af14e8c53c7604

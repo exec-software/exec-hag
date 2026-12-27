@@ -1,3 +1,6 @@
+<!-- Copyright (C) 2008 - 2026 Execute Software.  All rights reserved.
+SPDX-License-Identifier: MIT -->
+
 # Package HAG with Djinn
 
 The package contains the Rust memory budget library, C interface and public
